@@ -8,44 +8,50 @@ export const App = () => {
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
   const [data, setData] = useState('');
-  const [tokenData, setTokenData] = useState(null); // itt tároljuk a dekódolt Token adatokat!
+  const [tokenData, setTokenData] = useState(null);
   const [logged, setLogged] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const sha256 = async(message) =>{
+    const msgBuffer = new TextEncoder().encode(message);
+    const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b =>b.toString(16).padStart(2, '0')).join('');
+  }
 
   const handleLogin = async () => {
     try {
-      const response = await axios.post('https://jwtexp.sulla.hu/login', {
-        username,
-        password,
-      });
-      const receivedToken = response.data.token;
+      setErrorMsg('');
+      // 1. Salt lekérése felhasználónév alapján:
+      const saltResponse = await axios.get(`https://localhost:7087/api/Login/GetSalt?username=${username}`);
+      const salt = saltResponse.data; // feltesszük, hogy sima string érkezik salt-ként
+      console.log("salt: ",salt);      
+      // 2. Jelszó + Salt konkatenálása és hash-elése
+      const saltedPassword = password + salt;
+      const hashedPassword = await sha256(saltedPassword);
+       console.log("Salt+pwd: ",saltedPassword);
+      console.log("Hashelt verzió: ",hashedPassword);
+      // 3. Login indítása a hash-elt értékkel:
+      const loginResponse = await axios.post(`https://localhost:7087/api/Login/Login`, {
+        loginName: username,
+        hash: hashedPassword,
+      }
+      )
+
+      const receivedToken=loginResponse.data;
       setToken(receivedToken);
       console.log("Token: ", receivedToken);
       setLogged(true);
       const decoded = jwtDecode(receivedToken);
-      setTokenData(decoded);
       console.log("Dekódolt token: ", decoded);
+      setTokenData(decoded);
     } catch (error) {
       console.error("Hitelesítés sikertelen: ",error);
+      setErrorMsg("Sikertelen bejelentkezés vagy hálózati hiba!");
     }
   };
 
-  const fetchData = async () => {
-    try {
-      const response = await axios.get('https://jwtexp.sulla.hu/termekek', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      setData(response.data);
-      console.log("Végpont adatok: ", response.data);
-    } catch (error) {
-      if (error.response && error.response.status === 403) {
-        alert('Lejárt a munkamenet, jelentkezz be újra!');
-        setToken('');
-      }
-      console.error("Végpont lekérdezés sikertelen: ",error);
-    
-  }};
+  
 
   return (
       <div style={{padding: '28px' }}>
@@ -56,19 +62,12 @@ export const App = () => {
           <h2>A munkamenet adatai</h2>
           {tokenData ? (
             <>
-              <p><strong>Felhasználó:</strong> {tokenData.username}</p>
-              <p><strong>Bejelentkezve:</strong> {new Date(tokenData.iat*1000).toLocaleString('hu-HU')}</p>
-              <p><strong>Lejár:</strong> {tokenData.exp ? new Date(tokenData.exp*1000).toLocaleString('hu-HU') : ("Nincs lejárat!")}</p>
+            <p>Felhasználó: {tokenData.username}</p>
+            <p>Lejárat: {tokenData.exp ? new Date(tokenData.exp*1000).toLocaleString('hu-HU') 
+              : ("Nincs lejárat!")}</p>
             </>
-          ) : ( <p>Adatok betöltése...</p>)}
-          <button onClick={fetchData}>Végpont lekérdezés</button>
-          {data && (
-            <ul>
-              {data.map((item) => (
-                <li key={item.id}> {item.id} - {item.name} - {item.price} </li>
-              ))}
-            </ul>
-          )}
+          ) : (<p>Adatok betöltése <span className="spinner-border"></span></p>)}
+
         </div>
         <br />
         <button onClick={() =>{ setToken(''); setData(null);}}>Kijelentkezés</button>
